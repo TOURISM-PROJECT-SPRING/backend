@@ -9,6 +9,11 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 @Configuration
 @EnableWebSocketMessageBroker
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
+    private final CorsConfig corsConfig;
+
+    public WebSocketConfig(CorsConfig corsConfig) {
+        this.corsConfig = corsConfig;
+    }
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry config) {
@@ -22,11 +27,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     public void registerStompEndpoints(StompEndpointRegistry registry) {
         // SockJS fallback endpoint
         registry.addEndpoint("/ws-tourism")
-                .setAllowedOriginPatterns("*")
+                .setAllowedOrigins(corsConfig.allowedOrigins())
                 .withSockJS();
 
         // Native WebSocket endpoint
         registry.addEndpoint("/ws-tourism")
-                .setAllowedOriginPatterns("*");
+                .setAllowedOrigins(corsConfig.allowedOrigins());
     }
 }

@@ -70,6 +70,8 @@ import com.example.spring_boot_project_api.security.JwtService;
 import com.example.spring_boot_project_api.security.TokenBlacklistService;
 import com.example.spring_boot_project_api.service.impl.AuthServiceImpl;
 
+import io.jsonwebtoken.ExpiredJwtException;
+
 @ExtendWith(MockitoExtension.class)
 class AuthServiceImplTest {
 
@@ -135,6 +137,19 @@ class AuthServiceImplTest {
         verify(socialAccountRepository, never()).lockUserForLinking(any());
     }
 
+    @Test
+    void linkFacebook_rejectsJwtThatExpiresBeforePersistence() {
+        authorizeForLinking(Instant.now().getEpochSecond());
+        stubProvider(VALID_FACEBOOK_INSPECTION);
+        when(socialAccountRepository.lockUserForLinking(1L)).thenReturn(Optional.of(1L));
+        when(jwtService.extractUserId("app-token")).thenReturn(1L)
+                .thenThrow(new ExpiredJwtException(null, null, "Expired application JWT"));
+
+        assertThatThrownBy(() -> authService.linkFacebook(new FacebookLinkRequest("provider-token")))
+                .isInstanceOf(UnauthorizedException.class).hasMessage("Authentication required");
+        verify(socialAccountRepository, never()).insertFacebookLink(any(), any());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "{\"is_valid\":false,\"app_id\":\"123\",\"user_id\":\"456\"}",
@@ -188,8 +203,25 @@ class AuthServiceImplTest {
         when(socialAccountRepository.findByProviderAndProviderUserId("facebook", "456"))
                 .thenReturn(Optional.of(link));
         assertThatThrownBy(() -> authService.linkFacebook(new FacebookLinkRequest("provider-token")))
-                .isInstanceOfSatisfying(ResponseStatusException.class,
-                        ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> {
+                    assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(ex.getReason()).isEqualTo("This Facebook account is connected to another account.");
+                });
+    }
+
+    @Test
+    void linkFacebook_rejectsSecondFacebookIdentityForCurrentAccount() {
+        authorizeForLinking(Instant.now().getEpochSecond());
+        stubProvider(VALID_FACEBOOK_INSPECTION);
+        when(socialAccountRepository.lockUserForLinking(1L)).thenReturn(Optional.of(1L));
+        when(socialAccountRepository.findProvidersByUserId(1L)).thenReturn(List.of("facebook"));
+
+        assertThatThrownBy(() -> authService.linkFacebook(new FacebookLinkRequest("provider-token")))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> {
+                    assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(ex.getReason()).isEqualTo("Your account is already connected to a different Facebook account.");
+                });
+        verify(socialAccountRepository, never()).insertFacebookLink(any(), any());
     }
 
     @Test

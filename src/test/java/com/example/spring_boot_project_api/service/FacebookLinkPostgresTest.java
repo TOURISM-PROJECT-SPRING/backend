@@ -77,7 +77,8 @@ class FacebookLinkPostgresTest extends DisposablePostgresTest {
             response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
             return response;
         }).build();
-        ReflectionTestUtils.setField(AopTestUtils.getUltimateTargetObject(authService), "socialRestClient", client);
+        Object authServiceTarget = AopTestUtils.getUltimateTargetObject(authService);
+        ReflectionTestUtils.setField(authServiceTarget, "socialRestClient", client);
     }
 
     @Test

@@ -9,6 +9,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -218,7 +219,7 @@ public class AuthServiceImpl implements AuthService {
             // existing local account. Require explicit account linking instead.
             if (normalizedProvider.equals("facebook") && existingByEmail != null) {
                 throw new IllegalArgumentException(
-                        "This email is already registered. Sign in to the existing account before linking Facebook.");
+                        "This email is already registered. Sign in to your existing account, then open Profile → Connected Accounts to connect Facebook.");
             }
             if (normalizedProvider.equals("google") && existingByEmail != null
                     && !social.emailExplicitlyVerified()) {
@@ -244,35 +245,37 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public ConnectedAccountsResponse linkFacebook(FacebookLinkRequest request) {
         AppUserDetails principal = currentPrincipal();
-        Instant deadline = facebookLinkDeadline(principal);
-        if (deadline == null) {
+        if (facebookLinkDeadline(principal) == null) {
             throw new AccessDeniedException("Sign in again with your password or connected Google account before linking Facebook.");
         }
 
         String facebookId = verifySocialToken("facebook", request.token().trim(), null).id();
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        return transaction.execute(status -> persistFacebookLink(principal.getId(), facebookId, deadline));
+        return transaction.execute(status -> persistFacebookLink(principal, facebookId));
     }
 
-    private ConnectedAccountsResponse persistFacebookLink(Long userId, String facebookId, Instant deadline) {
+    private ConnectedAccountsResponse persistFacebookLink(AppUserDetails principal, String facebookId) {
+        Long userId = principal.getId();
         socialAccountRepository.lockUserForLinking(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", userId));
         List<String> providers = socialAccountRepository.findProvidersByUserId(userId);
-        if (!Instant.now().isBefore(deadline)) {
+        Instant deadline = facebookLinkDeadline(principal);
+        if (deadline == null) {
             throw new AccessDeniedException("Your recent sign-in expired. Sign in again before linking Facebook.");
         }
 
         if (!providers.contains("facebook") && socialAccountRepository.insertFacebookLink(userId, facebookId) == 1) {
             return new ConnectedAccountsResponse(socialAccountRepository.findProvidersByUserId(userId), deadline);
         }
-        boolean alreadyLinkedHere = socialAccountRepository.findByProviderAndProviderUserId("facebook", facebookId)
-                .map(account -> userId.equals(account.getUser().getId()))
-                .orElse(false);
-        if (alreadyLinkedHere) {
+        Optional<Long> linkedUserId = socialAccountRepository.findByProviderAndProviderUserId("facebook", facebookId)
+                .map(account -> account.getUser().getId());
+        if (linkedUserId.filter(userId::equals).isPresent()) {
             return new ConnectedAccountsResponse(providers, deadline);
         }
-        throw new ResponseStatusException(HttpStatus.CONFLICT, "A Facebook account is already linked");
+        throw new ResponseStatusException(HttpStatus.CONFLICT, linkedUserId.isPresent()
+                ? "This Facebook account is connected to another account."
+                : "Your account is already connected to a different Facebook account.");
     }
 
     private Instant facebookLinkDeadline(AppUserDetails principal) {
